@@ -157,7 +157,7 @@ carestechs-software-architecture/
     └── typescript-ai-agent-cli-npm.md
 ```
 
-**102 active ADRs** (plus 6 superseded tombstones) across 9 categories, **12 stack profiles**.
+**105 active ADRs** (plus 6 superseded tombstones) across 9 categories, **12 stack profiles**.
 
 ## How to Use
 
@@ -215,7 +215,7 @@ After compiling, you still need to fill in:
 | angular | 4 | Standalone components, templates, Signals, Tailwind |
 | react | 4 | Functional components, TanStack Query, Tailwind + shadcn, installable PWA |
 | typescript | 6 | Strict TS, named exports, functional composition, boundary types, core/adapter, Vitest |
-| database | 9 | UUID PKs, naming conventions, soft deletes, timestamptz, database-per-tenant, schema-per-module, DynamoDB hot path, transactional outbox |
+| database | 12 | UUID PKs, naming conventions, soft deletes, timestamptz, database-per-tenant, shared-database tenancy, schema-per-module, DynamoDB hot path, transactional outbox, connection budget, standby and tested restore |
 | api | 8 | REST envelope, JWT auth, Cognito auth, machine-to-machine auth, role-based authorization, offset pagination, external provider bridge, real-time push (SSE + Web Push) |
 | ai | 6 | AI agent modules, LLM abstraction, tool calling, RAG, conversation history, Claude Agent SDK |
 | deployment | 32 | Docker builds, env config, containers, Compose, nginx, AWS Lambda, SAM/CloudFormation, AWS Batch, Flyway, SQS queues, Secrets Manager, Tauri desktop, npm CLI packaging, GitHub Actions CI + composite action, Zod config, maintenance scheduler, local AWS substitution, staging cost downgrades, RabbitMQ broker, outbound-only agent, file state with atomic writes, OS service install, private-network exposure |

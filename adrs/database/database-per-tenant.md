@@ -3,7 +3,8 @@ category: database
 stack: any
 status: Active
 requires: []
-conflicts_with: []
+conflicts_with:
+  - adrs/database/shared-database-tenancy.md
 last_reviewed: 2026-07-31
 ---
 

@@ -56,6 +56,7 @@ depends_on = "—"
 [adr."adrs/api/external-provider-bridge.md"]
 summary = "Third-party platform API isolated in one Bridge module; HMAC-validated webhooks normalized at the edge."
 alternative = "Only for platforms without external provider integration"
+when_to_include = "Systems that call a third-party platform's API or receive its webhooks"
 
 [adr."adrs/api/jwt-bearer-auth.md"]
 summary = "JWT Bearer tokens. Short-lived access + rotated refresh."
@@ -80,6 +81,24 @@ depends_on = "—"
 summary = "Role gates at the endpoint layer + ownership checks in services. Deny by default. Requires `jwt-bearer-auth`."
 alternative = "Policy engine (OPA/Casbin) at larger scale"
 when_to_include = "Policy engine (OPA/Casbin) at larger scale"
+
+[adr."adrs/database/connection-budget.md"]
+summary = "The database's connection limit is a written budget: an explicit pool size for each process, copies times pool summed below the limit; serverless functions only through a pooling proxy, with capped concurrency."
+depends_on = "—"
+alternative = "A pooler in front of the database (PgBouncer, a managed proxy), under the same written budget"
+when_to_include = "Any system with more than one process type on one relational database"
+
+[adr."adrs/database/standby-and-tested-restore.md"]
+summary = "The production database has a standby in another failure domain with automatic failover, point-in-time backups, and a restore that was actually carried out."
+depends_on = "—"
+alternative = "Backups only, with the recovery time accepted in writing (not for systems people work in all day)"
+when_to_include = "Production systems whose users cannot wait hours for a rebuild"
+
+[adr."adrs/database/shared-database-tenancy.md"]
+summary = "All tenants in one database: tenant id on every table, enforced by row-level security, set once for each unit of work from a validated source."
+depends_on = "—"
+alternative = "`database-per-tenant` when tenants contractually need their own database"
+when_to_include = "More than one customer organisation in one installation"
 
 [adr."adrs/database/database-per-tenant.md"]
 summary = "A PostgreSQL database per tenant; per-tenant unit-of-work factory; tenant ids from validated claims."
@@ -124,7 +143,7 @@ alternative = "Step Functions for orchestration, or Lambda with higher memory/ti
 when_to_include = "Media transcoding, bulk imports beyond Lambda limits"
 
 [adr."adrs/deployment/aws-lambda-serverless.md"]
-summary = "Each module's API deploys as its own Lambda behind API Gateway."
+summary = "Each module's API deploys as its own arm64 Lambda behind an API Gateway HTTP API; in a VPC only when it must be; logs declared with a retention."
 depends_on = "—"
 
 [adr."adrs/deployment/aws-sam-infrastructure.md"]
@@ -452,6 +471,7 @@ required = [
   "adrs/deployment/aws-sam-infrastructure.md",
   "adrs/deployment/aws-secrets-parameters.md",
   "adrs/deployment/flyway-migrations.md",
+  "adrs/database/connection-budget.md",
 ]
 recommended = [
   "adrs/dotnet/xunit-per-module-tests.md",
@@ -472,6 +492,7 @@ recommended = [
   "adrs/deployment/s3-object-storage.md",
   "adrs/deployment/local-aws-substitution.md",
   "adrs/deployment/staging-cost-tradeoffs.md",
+  "adrs/database/standby-and-tested-restore.md",
 ]
 optional = [
   "adrs/deployment/tauri-desktop-shell.md",
@@ -484,6 +505,7 @@ optional = [
   "adrs/api/role-based-authorization.md",
   "adrs/angular/separate-template-file.md",
   "adrs/dotnet/strategy-dispatch.md",
+  "adrs/database/shared-database-tenancy.md",
 ]
 
 [profile.dotnet-angular-clean-architecture-aws-lambda.override."adrs/angular/separate-template-file.md"]
@@ -510,7 +532,7 @@ summary = "All datetimes are `timestamptz`. C# uses `DateTimeOffset`."
 alternative = "`timestamp` without timezone (loses context)"
 
 [profile.dotnet-angular-clean-architecture-aws-lambda.override."adrs/database/uuid-primary-keys.md"]
-summary = "All PKs are UUIDs. Generated server-side with `Guid.NewGuid()`."
+summary = "All PKs are UUIDs, UUIDv7 generated server-side with `Guid.CreateVersion7()`."
 
 [profile.dotnet-angular-clean-architecture-aws-lambda.override."adrs/dotnet/async-all-the-way.md"]
 summary = "All I/O uses async/await. EF Core async methods throughout."
@@ -542,6 +564,7 @@ required = [
   "adrs/deployment/local-dev-compose.md",
   "adrs/deployment/env-connection-urls.md",
   "adrs/deployment/flyway-migrations.md",
+  "adrs/database/connection-budget.md",
 ]
 recommended = [
   "adrs/dotnet/module-facade.md",
@@ -559,6 +582,7 @@ recommended = [
   "adrs/angular/standalone-components.md",
   "adrs/angular/signals-state.md",
   "adrs/angular/tailwind-no-css.md",
+  "adrs/database/standby-and-tested-restore.md",
 ]
 optional = [
   "adrs/api/rest-envelope.md",
@@ -568,6 +592,9 @@ optional = [
   "adrs/deployment/fifo-ordered-processing.md",
   "adrs/angular/separate-template-file.md",
   "adrs/dotnet/strategy-dispatch.md",
+  "adrs/api/external-provider-bridge.md",
+  "adrs/api/realtime-push-sse.md",
+  "adrs/database/shared-database-tenancy.md",
 ]
 
 [profile.dotnet-angular-event-driven-docker-compose.override."adrs/api/jwt-bearer-auth.md"]
@@ -588,7 +615,7 @@ summary = "All datetimes are `timestamptz`. C# uses `DateTimeOffset`."
 alternative = "`timestamp` without timezone (loses context)"
 
 [profile.dotnet-angular-event-driven-docker-compose.override."adrs/database/uuid-primary-keys.md"]
-summary = "All PKs are UUIDs. Generated server-side with `Guid.NewGuid()`."
+summary = "All PKs are UUIDs, UUIDv7 generated server-side with `Guid.CreateVersion7()`."
 
 [profile.dotnet-angular-event-driven-docker-compose.override."adrs/dotnet/async-all-the-way.md"]
 summary = "All I/O uses async/await. EF Core async methods throughout."
@@ -640,11 +667,17 @@ recommended = [
   "adrs/database/transactional-outbox.md",
   "adrs/database/schema-per-module.md",
   "adrs/dotnet/module-facade.md",
+  "adrs/deployment/rabbitmq-broker.md",
+  "adrs/database/connection-budget.md",
+  "adrs/database/standby-and-tested-restore.md",
 ]
 optional = [
   "adrs/database/soft-deletes.md",
   "adrs/api/offset-pagination.md",
   "adrs/api/role-based-authorization.md",
+  "adrs/api/external-provider-bridge.md",
+  "adrs/api/realtime-push-sse.md",
+  "adrs/database/shared-database-tenancy.md",
 ]
 
 [profile.dotnet-multitenant-event-driven-aws-lambda]
@@ -668,6 +701,7 @@ required = [
   "adrs/deployment/aws-secrets-parameters.md",
   "adrs/deployment/queue-based-decoupling.md",
   "adrs/deployment/idempotent-queue-consumers.md",
+  "adrs/database/connection-budget.md",
 ]
 recommended = [
   "adrs/database/transactional-outbox.md",
@@ -687,6 +721,7 @@ recommended = [
   "adrs/deployment/maintenance-cli-scheduler.md",
   "adrs/deployment/local-aws-substitution.md",
   "adrs/deployment/staging-cost-tradeoffs.md",
+  "adrs/database/standby-and-tested-restore.md",
 ]
 optional = [
   "adrs/api/offset-pagination.md",

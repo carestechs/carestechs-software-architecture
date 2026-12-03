@@ -94,7 +94,7 @@ MyApp/
 │   └── package.json
 │
 ├── scripts/
-│   └── verify-docker.sh                     # Deployment smoke test
+│   └── verify-docker.sh                     # Deployment smoke test (not in the skeleton yet)
 │
 └── tests/
     ├── MyApp.Modules.Catalog.Tests/
@@ -149,6 +149,9 @@ These are battle-tested defaults. You can swap them, but you should have a good 
 | `adrs/database/transactional-outbox.md` | Correctness-critical events written in-transaction, drained by a scheduled dispatcher; latency-critical hints may bypass with a reconciliation path. | Direct enqueue everywhere (accepts lost events on crash) |
 | `adrs/database/schema-per-module.md` | Each module owns a PG schema; ORM default-schema per module; optional per-module DB roles. | Single shared schema with review-enforced boundaries (Pattern B — drifts under team growth) |
 | `adrs/dotnet/module-facade.md` | One public `I<Module>ModuleApi` facade per consumed module; snapshot records; everything else internal. | Per-purpose contract interfaces in the shared contracts project (multiplies per consumer) |
+| `adrs/deployment/rabbitmq-broker.md` | RabbitMQ as the production broker behind the queue abstraction: direct exchanges for work queues, topic exchanges for domain-event fan-out, DLX-based retry and dead-letter topology declared in code. | Redis Streams (lighter when Redis is already present; retry/DLQ machinery moves into app code) |
+| `adrs/database/connection-budget.md` | The database's connection limit is a written budget: an explicit pool size for each process, copies times pool summed below the limit; serverless functions only through a pooling proxy, with capped concurrency. | A pooler in front of the database (PgBouncer, a managed proxy), under the same written budget |
+| `adrs/database/standby-and-tested-restore.md` | The production database has a standby in another failure domain with automatic failover, point-in-time backups, and a restore that was actually carried out. | Backups only, with the recovery time accepted in writing (not for systems people work in all day) |
 
 ## Optional (pick based on project needs)
 
@@ -160,6 +163,9 @@ These address specific concerns that not every project has.
 | `adrs/database/soft-deletes.md` | Soft deletion via nullable `deleted_at` column. | Projects needing audit trails or undo capability |
 | `adrs/api/offset-pagination.md` | Offset pagination with page/pageSize/sortBy/sortDir. Requires `rest-envelope`. | Any project with list endpoints |
 | `adrs/api/role-based-authorization.md` | Role gates at the endpoint layer + ownership checks in services. Deny by default. Requires `jwt-bearer-auth`. | Policy engine (OPA/Casbin) at larger scale |
+| `adrs/api/external-provider-bridge.md` | Third-party platform API isolated in one Bridge module; HMAC-validated webhooks normalized at the edge. | Systems that call a third-party platform's API or receive its webhooks |
+| `adrs/api/realtime-push-sse.md` | Server-sent events from the API process for live updates (same origin, same auth, resumable by Last-Event-ID, in-process fan-out) and standard Web Push with hub-owned VAPID keys for clients that are not connected. Single-replica scope; more replicas mean a broker behind the same endpoints. | Dashboards people watch change, agents reporting in, anything that must reach a phone with the app closed |
+| `adrs/database/shared-database-tenancy.md` | All tenants in one database: tenant id on every table, enforced by row-level security, set once for each unit of work from a validated source. | More than one customer organisation in one installation |
 
 ---
 
@@ -206,8 +212,12 @@ docker compose -f docker-compose.prod.yml build
 docker compose -f docker-compose.prod.yml up -d
 
 # Run migrations
-docker exec <api-container> dotnet ef database update
+# The runtime image has no SDK, so `dotnet ef` cannot run inside the API container.
+# Build one EF migration bundle for each module's DbContext in the Dockerfile's SDK stage and run them
+# as a one-shot compose service that the API waits for. (The skeleton does not have this yet.)
 
 # Verify
+# As the skeleton stands, nginx answers this with the SPA's index.html whether or not the API is up.
+# Serve health under /api/ with a real database check before relying on it.
 curl http://localhost:<port>/health
 ```

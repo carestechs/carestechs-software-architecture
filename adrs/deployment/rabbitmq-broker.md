@@ -26,9 +26,12 @@ In containerized deployments (Docker Compose or Kubernetes), RabbitMQ is the pro
 
 - All cross-module async messaging MUST go through the queue-provider abstraction. Application code MUST NOT reference the RabbitMQ client library outside the provider implementation in the shared providers project.
 - Queues MUST be durable and messages persistent. The broker container MUST pin a specific image version (never `latest`) and mount a persistent volume.
-- Every work queue MUST declare a paired dead-letter queue via a dead-letter exchange. Retry policy — attempt count and backoff TTLs — MUST be expressed as topology, not as handler code.
+- Every work queue MUST declare a paired dead-letter queue via a dead-letter exchange, and the wait between attempts MUST be topology (a retry exchange with a TTL), not sleeps in handler code. The attempt budget MUST hold on every failure path: a handler that reports failure, a handler that throws, and a message that cannot be parsed all end in the DLQ once the budget is spent (the unparseable one at once). NEVER an endless cycle, and NEVER an ack that drops the message.
 - Consumers MUST use manual acknowledgements: ack after successful processing; nack without requeue routes to the DLQ (pairs with `idempotent-queue-consumers.md`).
 - Domain-event fan-out MUST use a topic exchange with one durable queue per consuming module. Consumers MUST NOT share a fan-out queue.
 - Topology (exchanges, queues, bindings, dead-letter wiring) MUST be declared idempotently by code or versioned config at startup — NEVER hand-created in the management UI.
+- Publishing MUST use publisher confirms: a message counts as published only when the broker has confirmed it. An outbox row is marked dispatched after the confirm, never when the call returns.
+- Work that must keep the order of one key (the messages of one conversation, the events of one aggregate) MUST go to a fixed set of shard queues bound by a hash of that key, each with a single active consumer, and MUST be retried in place on those queues: a timed detour through a retry exchange lets the key's next message overtake the failed one. Unordered work uses competing consumers.
+- The consume loop (manual ack, attempt count, parking) MUST exist once, in the shared providers project. A worker supplies a handler; it does not copy the loop.
 - Every consumer MUST set an explicit prefetch count. Unbounded prefetch is forbidden.
 - Message headers MUST carry the correlation ID end to end (see `correlation-propagation.md`).

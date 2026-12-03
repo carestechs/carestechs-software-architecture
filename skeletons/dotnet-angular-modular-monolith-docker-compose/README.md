@@ -77,3 +77,9 @@ Every endpoint's access level is explicit (adrs/api/role-based-authorization.md)
   the cross-module `MyApp.Contracts.ICatalogService` is a separate, narrower surface that Orders consumes.
 
 Additions must follow the profile's ADRs — this skeleton is held to the same constraints it demonstrates.
+
+## Known gaps (audit of 2026-11-29, not yet fixed in the code)
+
+- `src/MyApp.Api/Program.cs` falls back to the development signing key in every environment when `JWT_SECRET` is not set, and `docker-compose.prod.yml` neither passes it nor hides the database's superuser password. `env-connection-urls.md` asks the application to fail to start without its secrets. Fix: throw outside Development, and read both from an env file.
+- `/health` is a static answer that nginx does not forward: through the published port a request for it gets the SPA's `index.html`, so the profile's "verify" step cannot fail.
+- The production-hardening tier (queues, idempotent consumers, outbox, schema per module, facade) is not exercised here, and `rabbitmq-broker.md`, `connection-budget.md` and `standby-and-tested-restore.md` joined the Recommended tier after this skeleton was built.

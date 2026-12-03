@@ -30,5 +30,6 @@ Side effects triggered by domain operations are modeled as events processed by R
 - Command handlers MUST publish events via `IEventBus.PublishAsync()` — NEVER call reactor logic directly from a handler.
 - Multiple reactors MAY subscribe to the same event type. Each is invoked independently.
 - The `IEventBus` implementation MUST invoke each reactor in isolation: catch and log a reactor's exception without failing the publishing command handler or blocking other reactors. Side effects requiring guaranteed execution belong on a queue, not the in-process bus.
+- A reactor MUST NOT write an outbox row or any other record that must not be lost: its failures are swallowed by design. Such writes belong to the command handler's own transaction (`transactional-outbox.md`).
 - Reactors that trigger cross-module work MUST enqueue messages via `IQueueProvider` rather than calling the other module's handlers directly.
 - NEVER put primary business logic in reactors — they handle secondary/side-effect concerns only.

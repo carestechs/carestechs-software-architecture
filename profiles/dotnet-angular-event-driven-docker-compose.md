@@ -90,6 +90,7 @@ These ADRs define the fundamental architecture. Removing any of them breaks the 
 | `adrs/deployment/local-dev-compose.md` | `docker-compose.yml` for local infra, `docker-compose.prod.yml` for app services on shared network. | `docker-multi-stage-builds`, `env-connection-urls` |
 | `adrs/deployment/env-connection-urls.md` | All config via env vars. External services via connection URLs. Strongly-typed `IConfiguration` sections validate at startup. | — |
 | `adrs/deployment/flyway-migrations.md` | Hand-written SQL migrations. EF Core is runtime-only ORM. | — |
+| `adrs/database/connection-budget.md` | The database's connection limit is a written budget: an explicit pool size for each process, copies times pool summed below the limit; serverless functions only through a pooling proxy, with capped concurrency. | — |
 
 ## Recommended (strong defaults — can be swapped with noted alternatives)
 
@@ -103,7 +104,7 @@ These ADRs define the fundamental architecture. Removing any of them breaks the 
 | `adrs/dotnet/xunit-per-module-tests.md` | xUnit test projects mirroring modules/layers. Real PostgreSQL (Testcontainers) for data-access tests. | NUnit (viable alternative) |
 | `adrs/dotnet/structured-logging.md` | ILogger<T> with message templates. JSON output + correlation IDs in production. | Serilog as host provider (compatible) |
 | `adrs/deployment/github-actions-ci.md` | CI gate on every push/PR: lint (enforcement configs), typecheck, tests, build. Deploys are separate workflows. | GitLab CI / Azure DevOps (if repos move) |
-| `adrs/database/uuid-primary-keys.md` | All PKs are UUIDs. Generated server-side with `Guid.NewGuid()`. | Auto-increment integers (simpler but less secure) |
+| `adrs/database/uuid-primary-keys.md` | All PKs are UUIDs, UUIDv7 generated server-side with `Guid.CreateVersion7()`. | Auto-increment integers (simpler but less secure) |
 | `adrs/database/lowercase-naming.md` | Lowercase table/column names via `OnModelCreating` loop. | `snake-case-naming` with naming convention package |
 | `adrs/database/timestamptz-always.md` | All datetimes are `timestamptz`. C# uses `DateTimeOffset`. | `timestamp` without timezone (loses context) |
 | `adrs/api/jwt-bearer-auth.md` | JWT Bearer tokens. Short-lived access + rotated refresh. | Keycloak or another self-hosted IdP (heavier; the managed equivalent is the lambda siblings' Cognito) |
@@ -111,6 +112,7 @@ These ADRs define the fundamental architecture. Removing any of them breaks the 
 | `adrs/angular/standalone-components.md` | All components standalone. No NgModules. | — |
 | `adrs/angular/signals-state.md` | Angular Signals for reactive state. RxJS only for HTTP/async. | RxJS BehaviorSubjects (more boilerplate) |
 | `adrs/angular/tailwind-no-css.md` | Tailwind utility classes only. No component CSS files. | Component-scoped SCSS (if team prefers) |
+| `adrs/database/standby-and-tested-restore.md` | The production database has a standby in another failure domain with automatic failover, point-in-time backups, and a restore that was actually carried out. | Backups only, with the recovery time accepted in writing (not for systems people work in all day) |
 
 ## Optional (pick based on project needs)
 
@@ -124,6 +126,9 @@ These ADRs define the fundamental architecture. Removing any of them breaks the 
 | `adrs/deployment/fifo-ordered-processing.md` | FIFO only for per-aggregate ordering; group ID = aggregate ID; explicit dedup IDs. | Workflows where out-of-order processing of one aggregate is a correctness bug |
 | `adrs/angular/separate-template-file.md` | Component templates in separate `.html` files via `templateUrl`. No inline templates. | Team preference for HTML tooling |
 | `adrs/dotnet/strategy-dispatch.md` | One strategy class per content-type matrix cell; registry dispatch; mandatory unknown-kind fallback. | Dispatch matrices (content x session kinds) fed by external providers |
+| `adrs/api/external-provider-bridge.md` | Third-party platform API isolated in one Bridge module; HMAC-validated webhooks normalized at the edge. | Systems that call a third-party platform's API or receive its webhooks |
+| `adrs/api/realtime-push-sse.md` | Server-sent events from the API process for live updates (same origin, same auth, resumable by Last-Event-ID, in-process fan-out) and standard Web Push with hub-owned VAPID keys for clients that are not connected. Single-replica scope; more replicas mean a broker behind the same endpoints. | Dashboards people watch change, agents reporting in, anything that must reach a phone with the app closed |
+| `adrs/database/shared-database-tenancy.md` | All tenants in one database: tenant id on every table, enforced by row-level security, set once for each unit of work from a validated source. | More than one customer organisation in one installation |
 
 ---
 
@@ -131,11 +136,12 @@ These ADRs define the fundamental architecture. Removing any of them breaks the 
 
 - **Dev/prod parity is trivial here:** production runs the same containers the laptop runs. There is no substitution ladder — PostgreSQL and RabbitMQ in the dev compose file ARE the production engines, pinned to the same versions.
 - **Queue abstraction:** `IQueueProvider` → `RabbitMqQueueProvider` in every environment. Handlers never see the broker; topology (exchanges, queues, DLX retry wiring) is declared idempotently at startup from versioned config.
-- **One worker container per concern:** each queue-triggered concern is its own console project and its own compose service, mirroring the lambda siblings' one-Lambda-per-concern. Workers reuse the API image with a different command.
+- **Workers by reason, not by habit:** one worker host runs one consumer for each queue, with a configured concurrency, as a compose service that reuses the API image with a different command. A concern gets a process of its own only for a stated reason: a different scaling need, a different failure domain (the sender to a rate-limited provider), or ordered shard queues. Every process is a row of the connection budget (`connection-budget.md`). (Until the audit of 2026-11-29 this profile asked for one container per queue, mirroring one-Lambda-per-concern; at the loads this rung serves that buys no capacity and costs a project, a compose service, a broker connection and a database pool each.)
 - **Reliable publish:** with the transactional outbox selected, handlers write the outbox row in the business transaction; `Outbox.Dispatch` drains it to RabbitMQ on an interval.
 - **Correlation:** one correlation ID from HTTP ingress through message headers, log scopes, and worker processing.
 - **Auth is self-issued:** JWT bearer tokens from the Identity module — no managed identity service on this rung.
-- **Database:** one PostgreSQL instance, schema per module, Flyway migrations applied by a one-shot compose job before the api and workers start.
+- **Database:** one PostgreSQL instance, with a standby in production (`standby-and-tested-restore.md`), schema per module, Flyway migrations applied by a one-shot compose job before the api and workers start. (The skeleton runs Flyway by hand: its prod compose file has no such job yet.)
+- **Outbox:** each publishing module has its own outbox table in its own schema, because the row shares the module's transaction, and the command handler writes it, not a reactor. `Outbox.Dispatch` reads every module's outbox table and nothing else: the one declared exception to schema-per-module's rule against reading another module's schema. (The skeleton proves this for one module.)
 
 ## Local Development
 
