@@ -103,6 +103,7 @@ when_to_include = "More than one customer organisation in one installation"
 [adr."adrs/database/database-per-tenant.md"]
 summary = "A PostgreSQL database per tenant; per-tenant unit-of-work factory; tenant ids from validated claims."
 depends_on = "—"
+alternative = "`shared-database-tenancy` for many small tenants (one of the two, never both)"
 
 [adr."adrs/database/dynamodb-hot-path.md"]
 summary = "High-throughput document data in DynamoDB with tenant-scoped partition keys; PG stays relational truth."
@@ -691,7 +692,6 @@ required = [
   "adrs/dotnet/async-all-the-way.md",
   "adrs/dotnet/cross-module-by-id.md",
   "adrs/dotnet/module-facade.md",
-  "adrs/database/database-per-tenant.md",
   "adrs/database/schema-per-module.md",
   "adrs/database/dynamodb-hot-path.md",
   "adrs/deployment/dbup-migrations.md",
@@ -704,6 +704,7 @@ required = [
   "adrs/database/connection-budget.md",
 ]
 recommended = [
+  "adrs/database/database-per-tenant.md",
   "adrs/database/transactional-outbox.md",
   "adrs/api/external-provider-bridge.md",
   "adrs/deployment/iot-mqtt-push.md",

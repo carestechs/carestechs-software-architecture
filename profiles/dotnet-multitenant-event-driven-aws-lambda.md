@@ -1,7 +1,7 @@
 # Stack Profile: .NET Multi-Tenant Event-Driven Platform (AWS Lambda)
 
 **Status:** Active
-**Assumes:** .NET 10+, PostgreSQL (database per tenant), DynamoDB, EF Core 10+ (runtime-only), DbUp, AWS Lambda, API Gateway, SQS (Standard + FIFO), EventBridge, Cognito, IoT Core (MQTT), S3, SAM/CloudFormation
+**Assumes:** .NET 10+, PostgreSQL (a database per tenant by default), DynamoDB, EF Core 10+ (runtime-only), DbUp, AWS Lambda, API Gateway, SQS (Standard + FIFO), EventBridge, Cognito, IoT Core (MQTT), S3, SAM/CloudFormation
 
 ## Golden Skeleton
 
@@ -11,13 +11,14 @@ CI executes the flagship's storage claims for real — tenant provisioning via D
 schema-per-module, tenant isolation, the DynamoDB hot path, and the transactional outbox
 end to end — and stands in for what has no free emulator (Cognito trigger logic against
 recorded fixtures; the IoT authorizer as a pure function). Its README carries the
-proven-vs-stand-in-vs-linted table.
+proven-vs-stand-in-vs-linted table. It implements this profile's default tenancy, a database
+per tenant; the shared-database alternative has no skeleton.
 
 ## Overview
 
-A curated set of ADRs for building a multi-tenant, event-driven backend platform (contact-center, messaging, or workflow class) as a distributed system of independently deployable Clean Architecture modules on AWS. Tenants are isolated at the storage layer (database-per-tenant PostgreSQL + tenant-scoped DynamoDB partition keys). Identity is delegated to Cognito with Lambda-trigger customization. Real-time client updates ride managed MQTT. Integration with third-party platform APIs is quarantined in a Bridge module. Frontends are separate projects consuming the platform's APIs — this profile is backend-only.
+A curated set of ADRs for building a multi-tenant, event-driven backend platform (contact-center, messaging, or workflow class) as a distributed system of independently deployable Clean Architecture modules on AWS. Tenants are isolated at the storage layer: a PostgreSQL database per tenant by default, or one shared database whose row-level security refuses another tenant's rows, plus tenant-scoped DynamoDB partition keys. Identity is delegated to Cognito with Lambda-trigger customization. Real-time client updates ride managed MQTT. Integration with third-party platform APIs is quarantined in a Bridge module. Frontends are separate projects consuming the platform's APIs — this profile is backend-only.
 
-This profile differs from `dotnet-angular-clean-architecture-aws-lambda` in five ways: (1) storage is multi-tenant — a database per tenant plus a DynamoDB hot path, not one shared PostgreSQL; (2) module boundaries are mechanically enforced — a PostgreSQL schema per module and one facade interface per module, not convention alone; (3) authentication is managed (Cognito + triggers), not a self-issued JWT stack; (4) the system is event-driven at its core — SQS pipelines, a transactional outbox, and one-Lambda-per-concern workers, not request/response with occasional queues; (5) no bundled frontend or desktop shell.
+This profile differs from `dotnet-angular-clean-architecture-aws-lambda` in five ways: (1) storage is multi-tenant — the storage layer itself keeps tenants apart (a database per tenant by default) and a DynamoDB hot path carries the high-volume data, not one PostgreSQL that knows nothing of tenants; (2) module boundaries are mechanically enforced — a PostgreSQL schema per module and one facade interface per module, not convention alone; (3) authentication is managed (Cognito + triggers), not a self-issued JWT stack; (4) the system is event-driven at its core — SQS pipelines, a transactional outbox, and a worker function for each queue, not request/response with occasional queues; (5) no bundled frontend or desktop shell.
 
 ---
 
@@ -101,7 +102,6 @@ These ADRs define the fundamental architecture. Removing any of them breaks the 
 | `adrs/dotnet/async-all-the-way.md` | All I/O uses async/await. EF Core async methods throughout. | — |
 | `adrs/dotnet/cross-module-by-id.md` | Modules reference each other by `Guid` ID only. No cross-module navigation properties. | `clean-architecture-layers` |
 | `adrs/dotnet/module-facade.md` | One public `I<Module>ModuleApi` facade per consumed module; snapshot records; everything else internal. | `clean-architecture-layers` |
-| `adrs/database/database-per-tenant.md` | A PostgreSQL database per tenant; per-tenant unit-of-work factory; tenant ids from validated claims. | — |
 | `adrs/database/schema-per-module.md` | Each module owns a PG schema; ORM default-schema per module; optional per-module DB roles. | — |
 | `adrs/database/dynamodb-hot-path.md` | High-throughput document data in DynamoDB with tenant-scoped partition keys; PG stays relational truth. | — |
 | `adrs/deployment/dbup-migrations.md` | Embedded `V{N}__` SQL scripts applied by DbUp — at tenant provisioning and via operator CLI. | — |
@@ -118,6 +118,7 @@ These ADRs define the fundamental architecture. Removing any of them breaks the 
 <!-- generated from profiles/profiles.toml — edit the manifest and run scripts/generate_profiles.py -->
 | ADR | Summary | Alternative |
 |-----|---------|-------------|
+| `adrs/database/database-per-tenant.md` | A PostgreSQL database per tenant; per-tenant unit-of-work factory; tenant ids from validated claims. | `shared-database-tenancy` for many small tenants (one of the two, never both) |
 | `adrs/database/transactional-outbox.md` | Correctness-critical events written in-transaction, drained by a scheduled dispatcher; latency-critical hints may bypass with a reconciliation path. | Direct enqueue everywhere (accepts lost events on crash) |
 | `adrs/api/external-provider-bridge.md` | Third-party platform API isolated in one Bridge module; HMAC-validated webhooks normalized at the edge. | Only for platforms without external provider integration |
 | `adrs/deployment/iot-mqtt-push.md` | Real-time client push via IoT Core MQTT; per-user topics; custom authorizer scopes policy to caller's subtree. | Polling (degraded), API GW WebSockets (self-managed fan-out) |
@@ -155,10 +156,10 @@ These ADRs define the fundamental architecture. Removing any of them breaks the 
 
 When using this stack, these patterns emerge from the combination of ADRs:
 
-- **Tenant resolution flow:** Cognito pre-token trigger stamps tenant identifiers into the JWT → API Gateway authorizer validates → handlers read validated claims → per-tenant unit-of-work factory opens the tenant's database. Queue messages carry the same identifiers, stamped by the producer; workers open tenant scope from message metadata.
+- **Tenant resolution flow:** Cognito pre-token trigger stamps tenant identifiers into the JWT → API Gateway authorizer validates → handlers read validated claims → the unit-of-work factory opens that tenant's scope (the tenant's own database, or the shared one with the tenant set for the transaction). Queue messages carry the same identifiers, stamped by the producer; workers open tenant scope from message metadata.
 - **Functions are counted, not multiplied:** one API function for each module, with its routes inside; one worker function for each queue; a new queue only when its retry, ordering or concurrency limits differ from an existing one's. Each function has its own deploy artifact, IAM scope and declared log group. (Production evidence, audit of 2026-11-29: a system of this class grew to a couple of hundred functions and several dozen queues to serve tens of requests a second, and a good share of the functions were not invoked once in two weeks.)
 - **What is billed while nobody uses it is a written list:** functions, HTTP APIs, queues and on-demand tables cost nothing idle; a relational database, its proxy, a NAT gateway, an interface endpoint, a secret and logs kept for ever do. The infrastructure description names each always-on part with its monthly price, and a request that is held open while it waits is counted as one (`aws-lambda-serverless.md`). (Production evidence, audit of 2026-11-29: in a system serving tens of requests a second, the always-on parts, the logs and the API gateway together cost more than all function compute.)
-- **A database per tenant is this profile's costliest Required decision.** A connection belongs to one database, so every warm function copy keeps a pool for each tenant it has served, and migrations and the outbox drain run once per tenant. Choose it when tenants contractually need their own database; for many small tenants `shared-database-tenancy.md` is the alternative, and a system takes one of the two. Either way the relational database is reached under `connection-budget.md`.
+- **Tenancy is one of two, chosen once.** `database-per-tenant.md` is this profile's default and its costliest decision: a connection belongs to one database, so every warm function copy keeps a pool for each tenant it has served, and migrations and the outbox drain run once per tenant. Keep it when tenants contractually need their own database, backup, deletion or region. For many small tenants take `shared-database-tenancy.md` in its place; a system takes one of the two, never both. Either way the relational database is reached under `connection-budget.md`.
 - **Reliability floor:** every queue has a DLQ and an idempotent consumer; failures park, get triaged, and are redriven after the fix. Correlation IDs minted at ingress ride every hop, so a parked message is traceable to the user action that produced it.
 - **Two event tiers:** correctness-critical events ride the transactional outbox (at-least-once, in-transaction); latency-critical notifications enqueue directly and rely on REST reconciliation. Pick per event type, never both.
 - **Module boundary enforcement stack:** cross-module-by-id (data model) + schema-per-module (storage) + module-facade (code) reinforce each other — a boundary violation has to defeat all three to ship.

@@ -176,7 +176,7 @@ Profiles are curated sets of ADRs organized into Required, Recommended, and Opti
 | **dotnet-angular-ai-agent-docker-compose** | .NET + Angular + PostgreSQL + AI | Docker Compose |
 | **dotnet-angular-event-driven-docker-compose** | .NET + Angular + PostgreSQL + RabbitMQ | Docker Compose |
 | **dotnet-angular-clean-architecture-aws-lambda** | .NET + Angular + PostgreSQL | AWS Lambda |
-| **dotnet-multitenant-event-driven-aws-lambda** | .NET + PostgreSQL (per tenant) + DynamoDB, backend-only | AWS Lambda |
+| **dotnet-multitenant-event-driven-aws-lambda** | .NET + PostgreSQL (per tenant by default) + DynamoDB, backend-only | AWS Lambda |
 | **typescript-cli-tool-npm** | TypeScript CLI / dev tool | npm |
 | **typescript-ai-agent-cli-npm** | TypeScript CLI + Claude Agent SDK | npm |
 
