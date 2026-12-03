@@ -235,10 +235,11 @@ These ADRs define the fundamental architecture. Removing any of them breaks the 
 | `adrs/dotnet/dto-at-boundary.md` | Never expose EF entities via API. DTOs (Context models) at the boundary. Mapping in handlers. | `cqrs-handlers` |
 | `adrs/dotnet/async-all-the-way.md` | All I/O uses async/await. EF Core async methods throughout. | — |
 | `adrs/dotnet/cross-module-by-id.md` | Modules reference each other by `Guid` ID only. No cross-module navigation properties. | `clean-architecture-layers` |
-| `adrs/deployment/aws-lambda-serverless.md` | Each module's API deploys as its own Lambda behind API Gateway. | — |
+| `adrs/deployment/aws-lambda-serverless.md` | Each module's API deploys as its own arm64 Lambda behind an API Gateway HTTP API; in a VPC only when it must be; logs declared with a retention. | — |
 | `adrs/deployment/aws-sam-infrastructure.md` | All infrastructure defined as SAM/CloudFormation templates. Stack-per-module. | `aws-lambda-serverless` |
 | `adrs/deployment/aws-secrets-parameters.md` | Secrets Manager for credentials, SSM for config. File-based providers for dev. | `aws-lambda-serverless` |
 | `adrs/deployment/flyway-migrations.md` | Hand-written SQL migrations. EF Core is runtime-only ORM. | — |
+| `adrs/database/connection-budget.md` | The database's connection limit is a written budget: an explicit pool size for each process, copies times pool summed below the limit; serverless functions only through a pooling proxy, with capped concurrency. | — |
 
 ## Recommended (strong defaults — can be swapped with noted alternatives)
 
@@ -248,7 +249,7 @@ These ADRs define the fundamental architecture. Removing any of them breaks the 
 | `adrs/dotnet/xunit-per-module-tests.md` | xUnit test projects mirroring modules/layers. Real PostgreSQL (Testcontainers) for data-access tests. | NUnit (viable alternative) |
 | `adrs/dotnet/structured-logging.md` | ILogger<T> with message templates. JSON output + correlation IDs in production. | Serilog as host provider (compatible) |
 | `adrs/deployment/github-actions-ci.md` | CI gate on every push/PR: lint (enforcement configs), typecheck, tests, build. Deploys are separate workflows. | GitLab CI / Azure DevOps (if repos move) |
-| `adrs/database/uuid-primary-keys.md` | All PKs are UUIDs. Generated server-side with `Guid.NewGuid()`. | Auto-increment integers (simpler but less secure) |
+| `adrs/database/uuid-primary-keys.md` | All PKs are UUIDs, UUIDv7 generated server-side with `Guid.CreateVersion7()`. | Auto-increment integers (simpler but less secure) |
 | `adrs/database/lowercase-naming.md` | Lowercase table/column names via `OnModelCreating` loop. | `snake-case-naming` with naming convention package |
 | `adrs/database/timestamptz-always.md` | All datetimes are `timestamptz`. C# uses `DateTimeOffset`. | `timestamp` without timezone (loses context) |
 | `adrs/api/jwt-bearer-auth.md` | JWT Bearer tokens. Short-lived access + rotated refresh. | Cognito / API Gateway JWT authorizer (managed alternative) |
@@ -263,6 +264,7 @@ These ADRs define the fundamental architecture. Removing any of them breaks the 
 | `adrs/deployment/s3-object-storage.md` | Tenant-scoped object keys, presigned transfer, metadata mastered in the DB. | Only for platforms without binary content |
 | `adrs/deployment/local-aws-substitution.md` | Local dev and CI never need AWS credentials: each managed service gets a designated substitute behind the production seam (endpoint override or DI). No faithful emulator means pure-function extraction + recorded fixtures, with the gap named. | LocalStack all-in-one (heavyweight, license-gated startup) or a shared dev AWS account (credentials, cost, contention) |
 | `adrs/deployment/staging-cost-tradeoffs.md` | Staging is real AWS from the same templates; cost is cut by parameterized operational downgrades (NAT instance, single-AZ, shorter retention) — never by changing service types, wiring, or auth. Defaults stay production-valued. | A full production-mirror staging when budget allows |
+| `adrs/database/standby-and-tested-restore.md` | The production database has a standby in another failure domain with automatic failover, point-in-time backups, and a restore that was actually carried out. | Backups only, with the recovery time accepted in writing (not for systems people work in all day) |
 
 ## Optional (pick based on project needs)
 
@@ -279,6 +281,7 @@ These ADRs define the fundamental architecture. Removing any of them breaks the 
 | `adrs/api/role-based-authorization.md` | Role gates at the endpoint layer + ownership checks in services. Deny by default. Requires `jwt-bearer-auth`. | Policy engine (OPA/Casbin) at larger scale |
 | `adrs/angular/separate-template-file.md` | Component templates in separate `.html` files. | Team preference for HTML tooling |
 | `adrs/dotnet/strategy-dispatch.md` | One strategy class per content-type matrix cell; registry dispatch; mandatory unknown-kind fallback. | Dispatch matrices (content x session kinds) fed by external providers |
+| `adrs/database/shared-database-tenancy.md` | All tenants in one database: tenant id on every table, enforced by row-level security, set once for each unit of work from a validated source. | More than one customer organisation in one installation |
 
 ---
 
@@ -294,16 +297,17 @@ When using this stack, these patterns emerge from the combination of ADRs:
 - **Local database:** PostgreSQL runs locally as a single Docker container — infrastructure only. The application itself is never containerized in this profile (that is what `aws-lambda-serverless.md`'s conflicts with the Docker ADRs are about). Flyway applies the same `Common.Database/db/` migrations locally and in production, so the schema (uuid, timestamptz) is identical in both environments.
 - **No secrets in code:** Development uses gitignored `.secrets`/`.parameters` files. Production reads from AWS Secrets Manager and SSM Parameter Store. Application code uses the abstraction layer only.
 - **Migration strategy:** Flyway runs against the shared PostgreSQL database. All modules share one migration history. Each module's DbContext maps only its own tables.
+- **What is billed while nobody uses it is a written list:** functions, HTTP APIs, queues and on-demand tables cost nothing idle; a relational database, its proxy, a NAT gateway, an interface endpoint, a secret and logs kept for ever do. The infrastructure description names each always-on part with its monthly price, and a request that is held open while it waits is counted as one (`aws-lambda-serverless.md`). (Production evidence, audit of 2026-11-29: in a system serving tens of requests a second, the always-on parts, the logs and the API gateway together cost more than all function compute.)
 - **Reliability floor:** every queue has a DLQ and an idempotent consumer keyed on event ID; failures park, get triaged, and are redriven after the fix. Correlation IDs minted at ingress ride every queue hop.
 - **Queue abstraction:** `IQueueProvider` → `HttpQueueProvider` (dev, polls local `Common.QueueServer`) or `SqsQueueProvider` (prod) or `BatchJobQueueProvider` (prod, submits AWS Batch jobs with `JOB_PAYLOAD` env var). Reactors enqueue; workers dequeue.
 - **Compute worker duality:** Batch workers have two execution paths in the same `Program.cs`. Development: `BackgroundService` polls local HTTP queue, processes jobs in a loop. Production: reads `JOB_PAYLOAD` env var, deserializes, runs the orchestrator, exits. No host startup in production — just a console app.
-- **Maintenance operations:** Maintenance workers support CLI mode (`list`, `run <routine> --dry-run`) for ad-hoc execution and scheduler mode (default, runs routines on a timer). Routines are registered by name in DI and resolved dynamically.
+- **Maintenance operations:** Maintenance routines run from a CLI (`list`, `run <routine> --dry-run`) for ad-hoc execution, and on a schedule: one schedule for each routine in the infrastructure template invokes the worker function with the routine's name (never a timer inside a function). Routines are registered by name in DI and resolved dynamically.
 - **Angular prod deployment:** `ng build --configuration production` with environment file replacement → deploy to S3 → inject API URL via `sed` replacement of `__API_BASE_URL__` → CloudFront cache invalidation.
 - **Desktop app:** Tauri 2 provides a native shell with its own purpose-built Angular frontend (not a repackaged web app). Native OS operations and security-sensitive API calls (auth, secrets) go through Rust via `invoke()`. Public endpoints may use the Tauri HTTP plugin. Secrets stay in Rust managed state — never in the webview. Rust-to-frontend updates use Tauri events (`emit`/`listen`), not polling. Large binary data uses the asset protocol, not IPC JSON. `tauri build` produces platform-specific installers.
 
 ## Development Workflow
 
-- **Local development first:** After creating the solution structure and wiring DI in `Program.cs`, the application must build, run, and be locally testable before adding feature code. Local dev uses SQLite, file-based config, and an HTTP queue server — no AWS credentials required.
+- **Local development first:** After creating the solution structure and wiring DI in `Program.cs`, the application must build, run, and be locally testable before adding feature code. Local dev uses a local PostgreSQL container, file-based config, and an HTTP queue server — no AWS credentials required.
 
 ### Local Development Commands
 

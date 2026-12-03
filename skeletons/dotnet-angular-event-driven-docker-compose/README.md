@@ -106,3 +106,13 @@ dotnet test                              # unit tests always run
 #   TEST_DATABASE_URL  -> repository/API/outbox-row tests vs the Flyway schema
 #   RABBITMQ_URL       -> provider round-trip, consumer, DLX parking, outbox drain
 ```
+
+## Known gaps (audit of 2026-11-29, not yet fixed in the code)
+
+The records were corrected; this skeleton still does what they now forbid:
+
+- A handler that throws is nacked without the attempt check and circles for ever (`Orders.Worker/OrderPlacedConsumer.cs`, the catch block); a message that cannot be parsed is acked and dropped (`Orders.Worker/OrderPlacedProcessor.cs`). `rabbitmq-broker.md` asks for the DLQ on every failure path.
+- The outbox row is written by a reactor on the bus that swallows failures (`Common.Providers/Events/EventBusProvider.cs`, `Orders.Application/Commands/Handlers/PlaceOrderCommandHandler.cs`). `transactional-outbox.md` asks the command handler to write it.
+- Publishing uses no publisher confirms (`Common.Providers/Queue/RabbitMqQueueProvider.cs`) and the dispatcher takes rows without a row lock (`Outbox.Dispatch/OutboxDispatcher.cs`).
+- The dispatcher serves one module's outbox table. The consume loop lives in the worker, not once in the providers project.
+- `docker-compose.prod.yml` has no Flyway job; there is no Identity module and no token on any endpoint; the message envelope carries no event ID.

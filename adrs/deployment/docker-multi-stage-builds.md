@@ -19,7 +19,7 @@ All application components are packaged as Docker images using multi-stage build
 - A `.dockerignore` file ensures local dev artifacts (`.venv`, `node_modules`, `.git`, tests, docs) are excluded from the build context, speeding up builds and preventing accidental secret leakage.
 
 ## Constraints (non-negotiable for AI)
-- Every deployable component (backend, frontend, worker) MUST have its own Dockerfile.
+- Every deployable codebase (backend, frontend) MUST have its own Dockerfile. A worker that shares the backend's codebase reuses the backend's image with a different command (`container-per-process.md`): it gets no Dockerfile of its own.
 - All Dockerfiles MUST use multi-stage builds: a build stage for installing/compiling and a final stage with only the runtime base and production artifacts.
 - Backend Dockerfiles MUST use a slim, alpine, or runtime-only base image for the final stage (e.g., `python:3.12-slim`, `mcr.microsoft.com/dotnet/aspnet:<version>-alpine` — the runtime image, not the SDK). NEVER use full SDK or build images as the final stage.
 - Frontend Dockerfiles MUST use a Node image for the build stage and an `nginx:alpine` image for the final stage. The build output (e.g., `dist/`) is copied to nginx's serving directory.

@@ -31,7 +31,7 @@ Business logic is organized as Commands (write operations) and Queries (read ope
 - Commands declare their result through the marker interface, including the `Result` wrapper: e.g., `record CreateEntityCommand(...) : ICommand<Result<Guid>>` (see `result-pattern-errors.md`).
 - Command handlers MUST live in `<Module>.Application/Commands/Handlers/`. Query handlers MUST live in `<Module>.Application/Queries/Handlers/`.
 - Command and query records MUST live in `<Module>.Application/Commands/` and `<Module>.Application/Queries/` respectively.
-- Handlers MUST be registered as scoped services in `Program.cs` — NEVER use assembly scanning or MediatR.
+- Handlers MUST be registered explicitly as scoped services, one line each: in `Program.cs`, or in the module's `Add<Module>Module` extension where `thin-api-host.md` applies. NEVER use assembly scanning or MediatR.
 - Handlers MUST be injected directly into endpoint delegates. NEVER create a mediator or dispatcher abstraction.
 - Query handlers MUST return response DTOs — the `*Context` record types in `<Module>.Application/Models/` — NEVER domain entities.
 

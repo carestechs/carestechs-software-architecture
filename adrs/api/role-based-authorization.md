@@ -5,7 +5,7 @@ status: Active
 requires:
   - adrs/api/jwt-bearer-auth.md | adrs/api/cognito-authentication.md
 conflicts_with: []
-last_reviewed: 2026-07-30
+last_reviewed: 2026-12-01
 ---
 
 # Role-Based Authorization with Service-Layer Ownership Checks
@@ -23,6 +23,7 @@ Access control has two layers. Coarse role gates are enforced declaratively at t
 - Every endpoint MUST declare its authorization explicitly: a role requirement, an authenticated-only marker, or an explicit anonymous opt-out. NEVER ship an endpoint whose access level is implicit.
 - Role gates MUST be declared at the endpoint layer (`[Authorize(Roles = "...")]` / FastAPI dependency) — NEVER as ad-hoc `if` checks inside endpoint bodies.
 - The current user's identity and roles MUST come from validated token claims (`sub`, roles) — NEVER from the request body, query string, or headers the client controls.
+- Who writes the roles claim is the authentication record's to say: the platform's own issuer under `jwt-bearer-auth`; the pre-token trigger, from the application database, under `cognito-authentication`. The host maps that claim to roles once, in its authentication setup (`RoleClaimType` in .NET) — NEVER per endpoint, and NEVER by reading the user's roles from the database inside an endpoint to make up for a claim that is missing.
 - Per-resource ownership checks MUST live in the service layer and compare the caller's ID from claims against the resource's owner in the database — an endpoint-level role gate alone is NOT sufficient for resource access.
 - NEVER encode per-resource permissions in the JWT — roles only. Ownership is checked at request time against current data.
 - Return 401 for unauthenticated requests and 403 for authenticated-but-forbidden ones. Where revealing a resource's existence is itself sensitive, returning 404 instead of 403 is permitted — pick one behavior per resource type and apply it consistently.

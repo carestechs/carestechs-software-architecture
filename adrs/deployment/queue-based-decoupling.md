@@ -26,9 +26,9 @@ Modules that need to trigger work in other modules do so by enqueuing messages t
 ## Constraints (non-negotiable for AI)
 
 - Cross-module asynchronous communication MUST go through a queue via `IQueueProvider`. NEVER call another module's handlers directly for asynchronous work.
-- Queue provider implementations MUST be swappable via DI: `HttpQueueProvider` for development, `SqsQueueProvider` for production.
+- Queue provider implementations MUST be swappable via DI, one per substrate the system runs on, as the profile's broker ADR says: SQS in production with an HTTP queue server in development on the AWS profiles; RabbitMQ in every environment where `rabbitmq-broker.md` applies. Application code sees only `IQueueProvider`.
 - Production queues MUST have a Dead Letter Queue (DLQ) configured with a maximum receive count (default: 3 retries).
-- Queue names MUST come from the configuration/parameters provider (see `adrs/deployment/aws-secrets-parameters.md` — SSM in production, file-based in development), never hardcoded.
+- Queue names MUST come from configuration, never from constants in code: the parameters provider where `aws-secrets-parameters.md` applies (SSM in production, file-based in development), typed settings fed by environment variables where `env-connection-urls.md` applies.
 - Worker services that consume queues MUST be idempotent — processing the same message twice MUST produce the same result.
 - Messages MUST be serialized as JSON using the shared `IJsonSerializer`.
-- In development, a lightweight queue server (`Common.QueueServer`) MUST be available for local testing of the full produce/consume flow.
+- The full produce/consume flow MUST be runnable in development: a lightweight queue server (`Common.QueueServer`) where production uses a cloud queue, or the production broker itself in a container where one exists (`rabbitmq-broker.md`). NEVER a stand-in that drops the DLQ and retry behaviour.

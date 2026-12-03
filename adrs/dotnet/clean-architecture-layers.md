@@ -19,7 +19,7 @@ Each feature module is split into four separate projects following Clean Archite
 
 - Clean Architecture enforces dependency inversion at the project reference level. The Domain layer has zero dependencies — it is pure business logic. The Application layer depends only on Domain and shared contracts. Data and Api are infrastructure concerns pushed to the outer ring.
 - Alternatives considered: modular monolith with single .csproj per module (rejected — mixes domain, data access, and HTTP concerns in one project, making it harder to swap infrastructure), vertical slice architecture (rejected — doesn't enforce layering, making it easy to couple domain logic to EF Core).
-- Each module is independently deployable as its own Lambda or service. Modules never share a single API host — each module owns its own `Program.cs` and deployment pipeline.
+- Each module is independently deployable as its own Lambda or service, with its own `Program.cs` and deployment pipeline. The one exception is a profile that adopts `thin-api-host.md`: there a single host composes every module's Api project and holds no logic of its own.
 - This structure supports the CQRS pattern naturally: commands and queries live in the Application layer alongside their handlers, with clear separation from the data access implementation.
 
 ## Constraints (non-negotiable for AI)

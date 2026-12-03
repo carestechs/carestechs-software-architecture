@@ -77,3 +77,11 @@ dotnet run --project Messaging.Api
 - **Real AWS anything** — phase 3, when a sandbox account exists.
 
 This skeleton is held to the same constraints it demonstrates.
+
+## Known gaps (audit of 2026-11-29, not yet fixed in the code)
+
+- The message is written to DynamoDB and its outbox row to PostgreSQL in two steps (`Messaging.Application/MessagingModuleApi.cs`): a crash between them stores a message with no event. `transactional-outbox.md` now says the outbox covers relational state only.
+- The scheduled dispatcher expects one organisation id as its input and the schedule sends none (`Outbox.Dispatch/Program.cs`, `Messaging.Infra/template.yaml`): as deployed it would drain nothing. The test calls the drain directly.
+- The template passes the database password as an environment variable, puts no function in a VPC, declares no log group and no alarm, and pins `x86_64`. The queue has no consumer, so no handler, reactor or partial-batch setting is exercised.
+- No connection string sets a pool size and nothing caps concurrency: `connection-budget.md` joined the Required tier after this skeleton was built.
+- One module only: no cross-module facade call was ever built.

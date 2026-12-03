@@ -17,7 +17,7 @@ A curated set of ADRs for building a small product as ONE web project serving bo
 
 What this profile deliberately does NOT have: module projects, a contracts package, queues or an outbox, per-module schemas, managed identity, or any AWS machinery. Background work runs in-process with honest loss semantics. The SPA is served by the API itself — one origin, no CORS, no nginx container.
 
-**The graduation path is the point.** The service-layer and DTO rules here are exactly the ones the modular-monolith profile requires, so when growth arrives (more than ~3 developers stepping on each other, clearly distinguishable domains, onboarding pain), moving to `dotnet-angular-modular-monolith-docker-compose` is a restructuring PR — feature folders become module csprojs — not a rewrite. That profile's Recommended tier then carries the next rung (queues, outbox, enforced boundaries), and the AWS profiles the rungs beyond.
+**The graduation path is the point.** The service-layer and DTO rules here are exactly the ones the modular-monolith profile requires, so when growth arrives (more than ~3 developers stepping on each other, clearly distinguishable domains, onboarding pain), moving to `dotnet-angular-modular-monolith-docker-compose` is a restructuring PR — feature folders become module csprojs — not a rewrite. It is not mechanical either: navigation properties that cross features become IDs and lookups, the one `AppDbContext` and its migration history become one per module, in-process jobs give way to queues, and the database moves out of the app's compose file. That profile's Recommended tier then carries the next rung (queues, outbox, enforced boundaries), and the AWS profiles the rungs beyond.
 
 ---
 
@@ -113,7 +113,7 @@ When using this stack, these patterns emerge from the combination of ADRs:
 - **One origin, no CORS:** the SPA is served from the API's `wwwroot` with an `index.html` fallback registered after API routes. Refresh cookies stay first-party; a CORS policy appearing anywhere signals drift.
 - **EF migrations are the schema story:** no Flyway/DbUp at this rung — migrations are generated next to the change and applied with `dotnet ef database update` (dev) or on deploy.
 - **Background-work loss semantics are explicit:** bounded `Channel<T>` + `BackgroundService` for tolerable-loss work; Hangfire on the app's PostgreSQL for must-survive work; a broker means graduating profiles, not adding one here.
-- **Navigation properties are allowed** — there are no module boundaries yet. The discipline that must hold anyway: services behind interfaces, DTOs at the boundary, feature folders coherent. That is what makes graduation mechanical.
+- **Navigation properties are allowed** — there are no module boundaries yet. The discipline that must hold anyway: services behind interfaces, DTOs at the boundary, feature folders coherent. Keep navigation properties inside one feature folder: each one that crosses features is a join to rewrite on the day of graduation.
 - **Naming translation:** C# PascalCase → snake_case columns (naming convention package) → camelCase JSON.
 - **Deploy is compose on one box:** the app container (API + SPA) and postgres, `docker compose up -d` on the server. Scaling is vertical first, then N app containers behind any TCP load balancer — the app is stateless (sessions live in PostgreSQL/JWT).
 
